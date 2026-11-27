@@ -1,0 +1,25 @@
+{
+  "source": "Kenneth R. French 12 Industry Portfolios Daily; value-weighted returns; 202609 CRSP vintage",
+  "source_sha256": "d11f87b42f301ea931d1ddc823d3e2125aba4c8310eeeec43f96554e98b1ebb4",
+  "raw_rows": 26338,
+  "return_rows": 9254,
+  "first_source": "1926-07-01",
+  "last_source": "2026-09-30",
+  "first_return": "1990-01-02",
+  "last_return": "2026-09-30",
+  "seed": 20261127,
+  "n_per_scenario_model": 200000,
+  "backtest_days": 8254,
+  "training_days": 1000,
+  "portfolio_value": 1000000,
+  "df": 5,
+  "rare_threshold": 30000,
+  "rare_truth": 0.00002939383954879916,
+  "rare_z": 4.017624892739103,
+  "recovery_monthly_log_sd": 0.035112130936129526,
+  "python_versions": {
+    "numpy": "2.3.5",
+    "pandas": "2.2.3",
+    "matplotlib": "3.10.8"
+  }
+}
