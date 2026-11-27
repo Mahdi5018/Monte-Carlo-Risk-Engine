@@ -1,0 +1,60 @@
+{
+  "source": "Kenneth R. French 12 Industry Portfolios Daily; value-weighted returns; 202609 CRSP vintage",
+  "source_sha256": "d11f87b42f301ea931d1ddc823d3e2125aba4c8310eeeec43f96554e98b1ebb4",
+  "raw_rows": 26338,
+  "return_rows": 9254,
+  "first_source": "1926-07-01",
+  "last_source": "2026-09-30",
+  "first_return": "1990-01-02",
+  "last_return": "2026-09-30",
+  "seed": 20261127,
+  "n_per_scenario_model": 200000,
+  "backtest_days": 8254,
+  "training_days": 1000,
+  "portfolio_value": 1000000,
+  "df": 5,
+  "rare_threshold": 30000,
+  "rare_truth": 2.939383954879916e-05,
+  "rare_z": 4.017624892739103,
+  "recovery_monthly_log_sd": 0.035112130936129526,
+  "python_versions": {
+    "numpy": "2.3.5",
+    "pandas": "2.2.3",
+    "matplotlib": "3.10.8"
+  }
+}
+           scenario     model          VaR           ES    MCSE_ES
+           Baseline  Gaussian 17259.088623 19750.353211  76.051510
+           Baseline Student t 19363.576199 25768.446701 228.918238
+                GFC  Gaussian 32361.174162 37122.901956 143.683415
+                GFC Student t 36108.598622 47240.083737 396.555520
+              COVID  Gaussian 37418.041058 42998.977415 166.739460
+              COVID Student t 41955.783428 55844.883792 473.044052
+         2022 shock  Gaussian 26780.622987 30663.342188 117.850907
+         2022 shock Student t 29778.207706 39254.350007 345.364181
+Severe hypothetical  Gaussian 53120.432132 60186.561467 212.294243
+Severe hypothetical Student t 59488.973901 77431.515572 629.413258
+      model  alpha    n  exceptions  expected  hit_rate     kupiec_p  exact_binomial_p  independence_p  conditional_p  mean_pinball  n00  n01  n10  n11
+EWMA normal  0.975 8254         302    206.35  0.036588 2.705048e-10      2.453093e-10    1.143054e-02   8.948645e-11    702.931236 7669  282  282   20
+EWMA normal  0.990 8254         177     82.54  0.021444 1.210771e-19      8.759943e-20    1.932190e-03   1.138577e-20    362.508468 7910  166  166   11
+     EWMA t  0.975 8254         286    206.35  0.034650 1.092881e-07      9.616290e-08    1.610624e-02   4.153830e-08    700.670203 7699  268  268   18
+     EWMA t  0.990 8254         117     82.54  0.014175 3.346061e-04      3.105037e-04    7.796650e-03   4.665181e-05    347.934880 8025  111  111    6
+   Gaussian  0.975 8254         287    206.35  0.034771 7.706724e-08      7.812200e-08    1.247353e-09   5.220641e-15    867.951405 7712  254  254   33
+   Gaussian  0.990 8254         194     82.54  0.023504 8.937461e-26      6.452708e-26    2.755070e-08   2.345547e-31    501.554195 7885  174  174   20
+ Historical  0.975 8254         245    206.35  0.029683 8.099672e-03      8.142583e-03    7.779218e-10   1.845656e-10    861.969424 7791  217  217   28
+ Historical  0.990 8254         127     82.54  0.015386 5.173455e-06      5.190379e-06    3.982830e-06   7.413611e-10    458.691372 8010  116  116   11
+  Student t  0.975 8254         279    206.35  0.033802 1.142416e-06      1.090389e-06    1.178950e-09   6.674757e-14    866.233126 7727  247  247   32
+  Student t  0.990 8254         154     82.54  0.018658 1.705060e-12      1.333892e-12    1.706153e-07   1.777644e-17    478.739357 7960  139  139   15
+     scenario     n  prob_recover_12  prob_recover_24  MCSE_prob  prob_terminal_above_initial  median_first_passage_recovered_only  mean_max_drawdown  median_terminal
+     V-shaped 50000          0.87646           0.9535   0.000942                      0.86170                                  6.0           0.251157         1.205282
+     W-shaped 50000          0.58632           0.8483   0.001604                      0.74596                                 11.0           0.258987         1.120431
+Slow recovery 50000          0.19774           0.7792   0.001855                      0.70282                                 15.0           0.279125         1.094956
+     n              method  reps  estimate  empirical_sd    mean_MCSE         RMSE  exact_probability  zero_runs
+  1000            Crude MC    30  0.000000  0.000000e+00 0.000000e+00 2.939384e-05           0.000029         30
+  1000 Importance sampling    30  0.000029  2.291271e-06 1.939931e-06 2.331778e-06           0.000029          0
+ 10000            Crude MC    30  0.000027  5.208305e-05 2.471381e-05 5.128021e-05           0.000029         23
+ 10000 Importance sampling    30  0.000029  5.951013e-07 6.246129e-07 6.000839e-07           0.000029          0
+100000            Crude MC    30  0.000032  1.949064e-05 1.676133e-05 1.929736e-05           0.000029          1
+100000 Importance sampling    30  0.000029  2.520583e-07 1.975833e-07 2.562005e-07           0.000029          0
+200000            Crude MC    30  0.000028  1.222514e-05 1.150414e-05 1.212054e-05           0.000029          0
+200000 Importance sampling    30  0.000029  1.426669e-07 1.399155e-07 1.418140e-07           0.000029          0
