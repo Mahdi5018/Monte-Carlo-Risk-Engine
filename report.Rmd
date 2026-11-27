@@ -1,0 +1,444 @@
+---
+title: "Monte Carlo-Based Financial Risk Modeling"
+subtitle: "Daily industry portfolio stress testing, extreme loss estimation and crisis recovery"
+author: "Mahdi Haddad"
+output:
+  pdf_document:
+    latex_engine: xelatex
+    toc: true
+    toc_depth: 1
+    number_sections: true
+lang: en
+geometry: margin=0.82in
+fontsize: 10pt
+colorlinks: true
+numbersections: true
+header-includes:
+  - \usepackage{booktabs}
+  - \usepackage{tocloft}
+  - \setlength{\cftsecnumwidth}{2.2em}
+  - \usepackage{longtable}
+  - \usepackage{float}
+  - \usepackage{fvextra}
+  - \fvset{breaklines=true,breakanywhere=true}
+  - \floatplacement{figure}{H}
+  - \usepackage{fancyhdr}
+  - \pagestyle{fancy}
+  - \fancyhf{}
+  - \fancyhead[L]{\small MONTE CARLO RISK ENGINE | PORTFOLIO}
+  - \fancyfoot[C]{\thepage}
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo=FALSE, message=FALSE, warning=FALSE, fig.align='center', fig.pos='H')
+source('R/risk_engine.R', local=knitr::knit_global())
+```
+
+\newpage
+
+**Portfolio edition | Mahdi Haddad.** This edition presents a collaborative research project. All risk estimates below are conditional research results, not regulatory capital or investment advice.
+
+
+# Executive summary
+
+This study examines how market stress and distributional assumptions change extreme daily financial losses. We construct a hypothetical USD 1 million portfolio with equal allocations to 12 US industry portfolios, using the Kenneth R. French Data Library's September 2026 CRSP vintage. We audit 26,338 source observations (1 July 1926--30 September 2026), retain the modern period of 9,254 trading days (2 January 1990--30 September 2026), and conduct rolling one-day-ahead forecasts for 8,254 days. Each of five market scenarios is simulated with 200,000 Gaussian and covariance-matched Student t draws (two million core draws). The primary estimand is one-day 99% Expected Shortfall (ES). Additional experiments quantify simulation and calibration uncertainty, rare-event efficiency, forecast validity, risk attribution, and hypothetical recovery.
+
+
+**R findings.** Baseline Gaussian and Student t 99% ES are USD `r round(subset(risk_estimates,scenario=='Baseline' & model=='Gaussian' & alpha==.99)$ES/1000,2)`k and `r round(subset(risk_estimates,scenario=='Baseline' & model=='Student t' & alpha==.99)$ES/1000,2)`k. Severe hypothetical Student t ES is USD `r round(subset(risk_estimates,scenario=='Severe hypothetical' & model=='Student t' & alpha==.99)$ES/1000,2)`k. At 99%, `r sum(subset(backtest_summary,alpha==.99)$kupiec_p<.05)` of five models fail unconditional coverage. EWMA t improves forecasts relative to static Gaussian but remains undercalibrated.
+
+The decision implications are to report ranges of plausible risk, monitor model exceptions, distinguish numerical precision from empirical reliability, and require stronger dynamic models before any production application. This is a reproducible research prototype, not investment advice.
+
+
+\newpage
+
+
+# Problem definition and research objectives
+
+Let $R=(R_1,\ldots,R_{12})^T$ denote simple daily returns, $w_i=1/12$ and $V_0=1,000,000$. Each industry is internally value weighted; the hypothetical investor allocates equal dollars across industries at the beginning of each day. The loss in dollars is
+
+$$L=-V_0 w^T R.$$
+
+Positive losses indicate declining wealth. Assume no leverage, fees, taxes or transaction costs. The main estimand is $\theta_{s,M}=ES_{0.99}(L\mid s,M)$ for scenario $s$ and model $M$. Define $q_\alpha=\inf\{l:F_L(l)\geq\alpha\}$. For a continuous distribution,
+
+$$VaR_\alpha=q_\alpha,\quad ES_\alpha=E[L\mid L>q_\alpha].$$
+
+For arbitrary distributions, ES is the integrated quantile tail, equivalently $q_\alpha+E[(L-q_\alpha)_+]/(1-\alpha)$. Secondary estimands: 97.5% ES and VaR, probability of exceeding a USD 30,000 daily loss, 12- and 24-month first recovery probabilities. VaR is not a maximum loss. The 97.5% level has professional motivation in Basel market-risk practice, but this model is not a regulatory capital calculation [2].
+
+**Research hypotheses.** H1: covariance-matched heavy-tailed models raise 99% ES relative to Gaussian. H2: crisis covariance and mean changes materially alter ES. H3: importance sampling reduces error for a rare event under a specified Gaussian model. H4: volatility adaptation and heavy tails improve VaR forecasts but must pass empirical coverage and independence tests. H5: recovery probabilities depend on explicitly assumed drift paths.
+
+**Workflow.** Audit aligned returns; define and calibrate scenarios; simulate independent draws; estimate risk and MCSE; verify against analytical benchmarks; backtest without look-ahead; vary assumptions; interpret business implications.
+
+
+\newpage
+
+
+# Data and portfolio construction
+
+The supplied archive `12_Industry_Portfolios_daily_CSV.zip` contains one CSV with separate daily value-weighted and equal-weighted sections. The header states it was created using the 202609 CRSP database, portfolios are constructed at the end of June, and missing data are coded -99.99 or -999. We use only the value-weighted section; no mixing of the two sections is allowed. The 26,338 dates are unique and all twelve series are complete. Convert percentages to decimal returns by dividing by 100; do not calculate percentage changes again because observations are already returns. Retain the full cleaned history for audit and use 1990 onward as a pre-specified modern-market scope. No missing returns are filled; no data are fabricated. The equal-allocation weights are a design assumption, not actual fund positions. Pre-1990 dates remain available for future historical stress testing.
+
+The source SHA-256 is `d11f87b42f301ea931d1ddc823d3e2125aba4c8310eeeec43f96554e98b1ebb4`. The original archive and both full and modern cleaned CSVs are included. Industry labels are the source's abbreviated names. The data library should be cited and redistribution permissions checked before a public release.
+
+
+```{r, echo=FALSE, results="asis"}
+d <- read.csv(file.path("results_r", "asset_statistics.csv"),check.names=FALSE)
+d <- d[,c("asset","weight","mean_pct","sd_pct","skew","excess_kurtosis"),drop=FALSE]
+d[["weight"]] <- d[["weight"]]*100
+names(d) <- c("Industry","Weight (%)","Mean (%)","SD (%)","Skew","Excess kurt.")
+knitr::kable(d, digits=3, row.names=FALSE, booktabs=TRUE)
+```
+
+
+
+```{r, echo=FALSE, out.width="92%", fig.cap="Daily portfolio returns, 1990 to September 2026. Large market shocks cluster in time."}
+knitr::include_graphics("figures_r/returns.png")
+```
+
+
+Daily averages are small relative to standard deviations; skewness and excess kurtosis provide evidence of departures from a simple normal distribution. Sample moments are descriptive, not proof of a fitted model. The full correlation matrix is available as CSV.
+
+
+\newpage
+
+
+# Scenario calibration
+
+Define baseline $\mu_0,C_0$ as the sample mean and covariance over 2017--2019. The crisis windows are GFC 2007--2009, COVID calendar year 2020, and 2022 full calendar year. These windows include calmer and recovery days; they are retrospective scenario calibrations, not labels for every day's market state. For historical stress $s$, use $\mu_s=0.5\bar R_s+0.5\mu_0$ and $C_s=0.5\widehat C_s+0.5C_0$. This transparent shrinkage reduces estimation noise; 50% is not estimated as an optimum. The hypothetical severe scenario subtracts 0.005 (0.5 percentage points) from each daily mean, multiplies volatility by 2.5 and blends baseline correlation 40% toward perfect positive correlation:
+
+$$C_{sev}=2.5^2(0.6 C_0+0.4 dd^T),\quad d_i=\sqrt{(C_0)_{ii}}.$$
+
+All matrices are verified positive definite for Cholesky factorization. The scenario parameters are conditional assumptions, not predictions of crisis occurrence. The source windows and observed statistics are shown below.
+
+
+```{r, echo=FALSE, results="asis"}
+d <- read.csv(file.path("results_r", "scenario_parameters.csv"),check.names=FALSE)
+d <- d[,c("scenario","days","raw_mean_pct","raw_sd_pct","raw_avg_corr","model_mean_pct","model_sd_pct"),drop=FALSE]
+names(d) <- c("Scenario","Days","Raw mean %","Raw SD %","Raw corr.","Fit mean %","Fit SD %")
+knitr::kable(d, digits=3, row.names=FALSE, booktabs=TRUE)
+```
+
+
+Observed correlations and volatility rise considerably during the GFC and COVID windows. The shift makes diversification less effective. Shrinkage attenuates observed crisis volatility; unshrunk historical references are provided separately in `historical_reference.csv` and should be reviewed alongside model estimates.
+
+
+\newpage
+
+
+# Monte Carlo models and justification
+
+**Gaussian direct sampling.** Draw $Z\sim N_{12}(0,I)$ and compute $R=\mu_s+AZ$, where $AA^T=C_s$ (Cholesky decomposition). Generate 200,000 independent draws per scenario. Then compute $L=-V_0w^TR$. This is a transparent benchmark with known mean and variance.
+
+**Covariance-matched Student t.** Draw independent $U\sim\chi^2_\nu$ and $Z\sim N_{12}(0,I)$ and set
+
+$$R=\mu_s+AZ\sqrt{(\nu-2)/U},\quad \nu=5.$$
+
+Since $E[1/U]=1/(\nu-2)$ for $\nu>2$, both models have covariance $C_s$. A common scale factor creates joint extremes. Fixing $\nu=5$ isolates tail shape; it is not an optimized parameter. Sensitivity varies $\nu=4,5,8,15$. Simple-return models can theoretically produce returns below -100%; this is a limitation of the elliptical approximation, not a bounded wealth model.
+
+**Why direct sampling?** The target distribution is explicit and independent sampling is available. MCMC is unnecessary and would introduce autocorrelation and convergence complications. Historical row bootstrap retains cross-industry dependence but cannot invent unseen extremes. The normal and Student t analytical solutions are validation benchmarks, not a reason to omit simulation: future nonlinear instruments may not admit these formulas.
+
+**Analytical benchmark.** Let $m=-V_0w^T\mu_s$, $\sigma=V_0\sqrt{w^TC_sw}$. For $z=\Phi^{-1}(\alpha)$, Gaussian VaR is $m+\sigma z$ and ES is $m+\sigma\phi(z)/(1-\alpha)$. For $q=t_\nu^{-1}(\alpha)$ and $a=\sigma\sqrt{(\nu-2)/\nu}$,
+
+$$VaR=m+aq,\qquad ES=m+a\frac{\nu+q^2}{\nu-1}\frac{f_\nu(q)}{1-\alpha}.$$
+
+These equations independently test the simulation and expose implementation mistakes such as treating t scale as variance.
+
+
+\newpage
+
+
+# Estimation and statistical validation
+
+For independent loss draws $L_i$, let $\hat q$ be the empirical quantile. The estimator is
+
+$$\widehat{ES}=\hat q+\frac{1}{N(1-\alpha)}\sum_{i=1}^N(L_i-\hat q)_+.$$
+
+Under a regular continuous loss law, the first-order influence function gives the MCSE
+
+$$\widehat{MCSE}=\frac{sd((L_i-\hat q)_+/(1-\alpha))}{\sqrt N}.$$
+
+The conditional approximate 95% interval is $\widehat{ES}\pm1.96\widehat{MCSE}$. This captures numerical Monte Carlo error conditional on fixed parameters, not market forecast or parameter uncertainty. At 99% and $N=200,000$, the expected tail contains 2,000 samples. The VaR estimates are empirical quantiles; discrete historical benchmarks use the inverse empirical CDF. The ES tail functional handles mass at VaR correctly [3].
+
+We calculate standardized deviations from the analytic truth and evaluate prefixes of 1k, 5k, 10k, 50k and 200k samples. Prefix estimates share draws; intervals are pointwise, not simultaneous. Forty independent 50k-draw repetitions assess the empirical variability and interval coverage. Large $N$ does not address misspecification or insufficient historical data.
+
+
+```{r, echo=FALSE, out.width="92%", fig.cap="GFC Student t convergence; conditional intervals and analytical benchmark."}
+knitr::include_graphics("figures_r/convergence.png")
+```
+
+
+
+```{r, echo=FALSE, results="asis"}
+d <- read.csv(file.path("results_r", "convergence.csv"),check.names=FALSE)
+d <- d[,c("n","ES","MCSE","CI_low","CI_high","exact_ES"),drop=FALSE]
+d[["ES"]] <- d[["ES"]]*0.001
+d[["MCSE"]] <- d[["MCSE"]]*0.001
+d[["CI_low"]] <- d[["CI_low"]]*0.001
+d[["CI_high"]] <- d[["CI_high"]]*0.001
+d[["exact_ES"]] <- d[["exact_ES"]]*0.001
+names(d) <- c("Draws","ES $k","MCSE $k","Low $k","High $k","Exact $k")
+knitr::kable(d, digits=3, row.names=FALSE, booktabs=TRUE)
+```
+
+
+The independent repetition experiment covers the exact ES in `r sum(mc_repetitions$covered)` of 40 intervals; empirical SD is USD `r round(sd(mc_repetitions$ES))` versus mean MCSE USD `r round(mean(mc_repetitions$MCSE))`. This is a finite diagnostic rather than proof of nominal coverage.
+
+
+\newpage
+
+
+# Empirical risk estimates
+
+The following table reports one-day 99% VaR, Expected Shortfall, numerical uncertainty and analytic reference values. All monetary columns are in USD thousands. Values are conditional on the chosen scenario and model, not maximum losses or future crisis probabilities.
+
+
+```{r, echo=FALSE, results="asis"}
+d <- read.csv(file.path("results_r", "risk_estimates.csv"),check.names=FALSE)
+d <- d[d$alpha==.99,,drop=FALSE]
+d <- d[,c("scenario","model","VaR","ES","MCSE_ES","exact_ES","z_error"),drop=FALSE]
+d[["VaR"]] <- d[["VaR"]]*0.001
+d[["ES"]] <- d[["ES"]]*0.001
+d[["MCSE_ES"]] <- d[["MCSE_ES"]]*0.001
+d[["exact_ES"]] <- d[["exact_ES"]]*0.001
+names(d) <- c("Scenario","Model","VaR","ES","MCSE","Exact ES","z error")
+knitr::kable(d, digits=3, row.names=FALSE, booktabs=TRUE)
+```
+
+
+
+```{r, echo=FALSE, out.width="92%", fig.cap="Comparison of 99% ES; preview error bars represent Monte Carlo uncertainty."}
+knitr::include_graphics("figures_r/stress.png")
+```
+
+
+At the same covariance, Student t produces higher 99% ES than the Gaussian model in all five scenarios. COVID has higher modeled volatility than the GFC under the specified full-calendar windows. This ranking is conditional on scenario design and should not be generalized to every crisis.
+
+
+\newpage
+
+
+# Secondary risk level and tail shapes
+
+The secondary 97.5% estimates test whether the comparison persists at a less extreme confidence level. The difference between ES and VaR reflects the additional severity beyond the quantile. Tail shape matters even when standard deviations match.
+
+
+```{r, echo=FALSE, results="asis"}
+d <- read.csv(file.path("results_r", "risk_estimates.csv"),check.names=FALSE)
+d <- d[d$alpha==.975,,drop=FALSE]
+d <- d[,c("scenario","model","VaR","ES","MCSE_ES","exact_ES"),drop=FALSE]
+d[["VaR"]] <- d[["VaR"]]*0.001
+d[["ES"]] <- d[["ES"]]*0.001
+d[["MCSE_ES"]] <- d[["MCSE_ES"]]*0.001
+d[["exact_ES"]] <- d[["exact_ES"]]*0.001
+names(d) <- c("Scenario","Model","VaR $k","ES $k","MCSE $k","Exact ES $k")
+knitr::kable(d, digits=3, row.names=FALSE, booktabs=TRUE)
+```
+
+
+
+```{r, echo=FALSE, out.width="92%", fig.cap="GFC simulated daily loss density; dashed lines identify 99% VaR."}
+knitr::include_graphics("figures_r/loss_distribution.png")
+```
+
+
+The `risk_estimates.csv` output includes both confidence intervals and simulated probabilities of daily losses exceeding USD 30,000. At the 1% level, the historical baseline contains about 7.5 expected tail observations. Resampling the empirical distribution produces a conditional bootstrap benchmark, not more independent historical information.
+
+
+\newpage
+
+
+# Calibration uncertainty and historical benchmark
+
+To quantify uncertainty arising from the finite calibration windows, perform 500 independent paired circular moving-block bootstrap resamples per baseline, GFC and COVID scenario. Each block contains 10 successive daily return vectors; wrap at the window boundary and truncate to original length. Resample baseline and crisis windows independently where appropriate; refit the mean and covariance and calculate exact Student t ES. The block design preserves short-run serial dependence and all cross-sectional relationships within a row. It remains a diagnostic: 10 days is an assumed block length, stationarity within crisis windows is questionable, and it does not capture regime or model uncertainty.
+
+
+```{r, echo=FALSE, results="asis"}
+d <- read.csv(file.path("results_r", "parameter_uncertainty.csv"),check.names=FALSE)
+d <- d[,c("scenario","p025","median","p975"),drop=FALSE]
+d[["p025"]] <- d[["p025"]]*0.001
+d[["median"]] <- d[["median"]]*0.001
+d[["p975"]] <- d[["p975"]]*0.001
+names(d) <- c("Scenario","2.5% $k","Median $k","97.5% $k")
+knitr::kable(d, digits=2, row.names=FALSE, booktabs=TRUE)
+```
+
+
+The calibration spreads are much larger than MCSE intervals. In particular, the COVID full-year sample contains only 253 days and large volatility shifts. More simulated draws cannot fix that historical estimation problem. The following historical bootstrap estimates condition on the observed baseline empirical distribution; use them as a descriptive reference only.
+
+
+```{r, echo=FALSE, results="asis"}
+d <- read.csv(file.path("results_r", "historical_bootstrap.csv"),check.names=FALSE)
+d <- d[,c("alpha","source_days","VaR","ES","MCSE_conditional"),drop=FALSE]
+d[["VaR"]] <- d[["VaR"]]*0.001
+d[["ES"]] <- d[["ES"]]*0.001
+d[["MCSE_conditional"]] <- d[["MCSE_conditional"]]*0.001
+names(d) <- c("Level","Source days","VaR $k","ES $k","MCSE $k")
+knitr::kable(d, digits=3, row.names=FALSE, booktabs=TRUE)
+```
+
+
+
+\newpage
+
+
+# Rare-event simulation with importance sampling
+
+For the baseline Gaussian model, estimate $p=P(L>30,000)$. Standardize to $Z=(L-m)/\sigma$ and $k=(30,000-m)/\sigma$. Crude MC uses indicators $I(Z>k)$ with $Z\sim N(0,1)$. When $p$ is small, many draws do not contribute and sample MCSE may misleadingly be zero. Instead sample from $Q=N(k,1)$ and reweight by the likelihood ratio:
+
+$$\frac{\phi(z)}{\phi(z-k)}=\exp(-kz+k^2/2),\qquad \hat p_{IS}=\frac1N\sum I(Z_i>k)\exp(-kZ_i+k^2/2).$$
+
+The expectation is unchanged under $Q$; the exact benchmark is $1-\Phi(k)$. Use 30 independent repetitions at each of four sample sizes and compare empirical RMSE, MCSE, and zero-event runs. The proposal is deliberately chosen for the controlled one-dimensional Gaussian tail; this is not a general proof of importance-sampling superiority for complex distributions.
+
+
+```{r, echo=FALSE, results="asis"}
+d <- read.csv(file.path("results_r", "importance_sampling.csv"),check.names=FALSE)
+d <- d[,c("n","method","estimate","mean_MCSE","RMSE","zero_runs"),drop=FALSE]
+d[["estimate"]] <- d[["estimate"]]*1000000.0
+d[["mean_MCSE"]] <- d[["mean_MCSE"]]*1000000.0
+d[["RMSE"]] <- d[["RMSE"]]*1000000.0
+names(d) <- c("Draws","Method","Estimate ppm","MCSE ppm","RMSE ppm","Zero runs")
+knitr::kable(d, digits=3, row.names=FALSE, booktabs=TRUE)
+```
+
+
+
+```{r, echo=FALSE, out.width="92%", fig.cap="RMSE across 30 independent repetitions per method and sample size."}
+knitr::include_graphics("figures_r/importance_sampling.png")
+```
+
+
+Exact probability is `r round(rare_truth*1e6,3)` ppm. At 200,000 draws, crude RMSE / importance RMSE is `r round(subset(importance_sampling,n==200000 & method=='Crude MC')$RMSE/subset(importance_sampling,n==200000 & method=='Importance sampling')$RMSE,1)`. This ratio is empirical, not a universal efficiency guarantee.
+
+
+\newpage
+
+
+# Rolling out-of-sample VaR backtesting
+
+Each forecast uses only the preceding 1,000 daily portfolio losses; 8,254 held-out trading days follow the initial training period. Static Gaussian and Student t use rolling sample mean and SD; historical uses rolling empirical quantiles. EWMA normal and EWMA t use zero mean and variance recursion $h_t=0.94 h_{t-1}+0.06 L_{t-1}^2$, initialized from the first loss in the window. The fixed 0.94 decay and t degrees of freedom are assumptions rather than tuned on the test sample. No future returns enter a forecast. Crisis calibration is retrospective and separate from this exercise.
+
+Let $I_t=1\{L_t>VaR_t\}$. Under ideal conditional calibration, $I_t$ is IID Bernoulli with probability $1-\alpha$. Kupiec unconditional coverage compares the likelihood at observed and target hit rates [4]. Christoffersen independence compares a two-state Markov transition model with IID hits; conditional coverage sums the two likelihood ratio statistics [5]. The exact binomial test checks frequency under the independence assumption. Quantile loss is $(\alpha-I\{L_t<q_t\})(L_t-q_t)$; lower average is preferable. These are VaR tests, not ES backtests.
+
+
+```{r, echo=FALSE, results="asis"}
+d <- read.csv(file.path("results_r", "backtest_summary.csv"),check.names=FALSE)
+d <- d[d$alpha==.99,,drop=FALSE]
+d <- d[,c("model","n","exceptions","expected","hit_rate","mean_pinball"),drop=FALSE]
+d[["hit_rate"]] <- d[["hit_rate"]]*100
+names(d) <- c("Model","Days","Hits","Expected","Hit %","Score USD")
+knitr::kable(d, digits=2, row.names=FALSE, booktabs=TRUE)
+```
+
+
+
+```{r, echo=FALSE, results="asis"}
+d <- read.csv(file.path("results_r", "backtest_summary.csv"),check.names=FALSE)
+d <- d[d$alpha==.99,,drop=FALSE]
+d <- d[,c("model","kupiec_p","independence_p","conditional_p","exact_binomial_p"),drop=FALSE]
+names(d) <- c("Model","Kupiec p","Indep. p","Joint p","Binomial p")
+knitr::kable(d, digits=5, row.names=FALSE, booktabs=TRUE)
+```
+
+
+
+```{r, echo=FALSE, out.width="92%", fig.cap="Held-out one-day Student t VaR and realized losses. Breaches are highlighted."}
+knitr::include_graphics("figures_r/backtest.png")
+```
+
+
+All models over-breach at 99%, and the unconditional coverage tests reject at the 5% level. EWMA t has the lowest 99% quantile score and fewest breaches among the tested models, but is not adequately calibrated; independence also fails at the 5% level. Dynamic volatility improves predictive scoring but does not solve extreme risk. At 97.5%, all models also fail unconditional coverage. The full CSV includes both levels, transition counts and forecast dates. These retrospective tests are useful diagnostics, not proof of future performance.
+
+
+\newpage
+
+
+# Sensitivity, attribution and practical interpretation
+
+Evaluate 48 combinations of degrees of freedom (4, 5, 8, 15), volatility multipliers (1, 1.5, 2, 2.5), and covariance blends toward perfect correlation (0, 0.25, 0.5). Use the baseline mean, closed-form 99% ES and covariance-matched t. This isolates the effects of tail thickness, volatility and dependence.
+
+
+```{r, echo=FALSE, out.width="92%", fig.cap="Sensitivity of 99% ES to volatility and correlation at five degrees of freedom."}
+knitr::include_graphics("figures_r/sensitivity.png")
+```
+
+
+For elliptical distributions, $ES=-V_0w^T\mu+V_0k_\alpha\sqrt{w^TCw}$ with tail constant $k_\alpha$. Euler contributions are
+
+$$RC_i=V_0 w_i[-\mu_i+k_\alpha(Cw)_i/\sqrt{w^TCw}].$$
+
+They sum exactly to ES by homogeneity. Contributions reflect marginal portfolio exposure, not standalone industry ES. The GFC breakdown below allows a risk manager to identify concentrations despite equal dollar allocation.
+
+
+```{r, echo=FALSE, results="asis"}
+d <- read.csv(file.path("results_r", "risk_attribution.csv"),check.names=FALSE)
+d <- d[d$scenario=="GFC",,drop=FALSE]
+d <- d[,c("asset","weight","ES_contribution","share"),drop=FALSE]
+d[["weight"]] <- d[["weight"]]*100
+d[["ES_contribution"]] <- d[["ES_contribution"]]*0.001
+d[["share"]] <- d[["share"]]*100
+names(d) <- c("Industry","Weight %","ES contribution $k","Share %")
+knitr::kable(d, digits=2, row.names=FALSE, booktabs=TRUE)
+```
+
+
+
+\newpage
+
+
+# Crisis recovery simulation
+
+This is a separate monthly positive-wealth model. Start at $W_0=0.75$ relative to pre-crisis wealth 1 and simulate $W_t=W_{t-1}\exp(d_t+\sigma_m Z_t)$. The monthly log-return innovation SD is estimated from the 36 compounded baseline monthly portfolio returns; the daily variance is not incorrectly substituted into a monthly model. The scenario drifts are assumptions: V-shaped uses 5.5% monthly log drift for 6 months then 0.8%; W-shaped uses 5.5% for 4 months, -16% in month 5, 3.5% for 7 months then 0.8%; slow recovery uses 0.5% for 6 months, 2.5% for 12 and 0.8% for 6. Use 50,000 paths per scenario with common random numbers for comparable paths.
+
+Define first passage $T=\inf\{t:W_t\geq1\}$. Estimate $P(T\leq12)$ and $P(T\leq24)$ as proportions; MCSE is $\sqrt{\hat p(1-\hat p)/N}$. First passage differs from terminal wealth above 1. Report median first passage among recovered paths, explicitly conditional, and maximum drawdown relative to pre-crisis or subsequent peak. Paths are scenario-conditional illustrations, not actual recovery forecasts.
+
+
+```{r, echo=FALSE, results="asis"}
+d <- read.csv(file.path("results_r", "recovery_summary.csv"),check.names=FALSE)
+d <- d[,c("scenario","prob_recover_12","prob_recover_24","MCSE_prob","prob_terminal_above_initial","median_first_passage_recovered_only"),drop=FALSE]
+d[["prob_recover_12"]] <- d[["prob_recover_12"]]*100
+d[["prob_recover_24"]] <- d[["prob_recover_24"]]*100
+d[["MCSE_prob"]] <- d[["MCSE_prob"]]*100
+d[["prob_terminal_above_initial"]] <- d[["prob_terminal_above_initial"]]*100
+names(d) <- c("Scenario","12m %","24m %","MCSE pp","Terminal %","Median month")
+knitr::kable(d, digits=2, row.names=FALSE, booktabs=TRUE)
+```
+
+
+
+```{r, echo=FALSE, out.width="92%", fig.cap="Median wealth and pointwise 5th--95th percentile bands for the recovery assumptions."}
+knitr::include_graphics("figures_r/recovery.png")
+```
+
+
+
+\newpage
+
+
+# Discussion and conclusions
+
+The experiments demonstrate distributional model risk, stress-induced dependence, numerical convergence, the benefits of importance sampling and the limits of predictive calibration. The simulation answers the assigned estimand and validates it analytically; backtesting shows why an accurate calculation of a model's ES is not the same as an accurate prediction of actual losses. We recommend monitoring model exceptions and using scenario ranges, not relying on a single VaR. Equal-weight portfolios remain exposed to common market shocks. The separate recovery experiment illustrates decision-relevant scenario dependence without pretending to forecast crisis duration.
+
+**Limitations.** US industry portfolios are research exposures, not executable holdings; daily rebalancing omits transaction costs. The data vintage may contain revisions. The 1990 cutoff, crisis windows, fixed 50% shrinkage, 5 degrees of freedom, EWMA decay, scenario shifts, and recovery drifts are design assumptions. Elliptical distributions lack asymmetry and nonlinear dynamics. Static crisis models do not model transitions or probability of occurrence. Block bootstrap is not a full uncertainty model. VaR tests do not validate ES. Multiple model comparisons are descriptive, not confirmatory selection. No regulatory-capital or trading claim is made. Future extensions: fitted asymmetric GARCH-t, filtered historical simulation, genuine ES backtests, nonlinear derivatives, multiday horizon simulation, stress-period robustness checks, transaction costs, and an interactive application. Models should be tested on genuinely unseen future observations before use.
+
+**Reproducibility.** The original data archive is obtained separately from the source; the R and Python scripts regenerate cleaned data, results and charts. Python executed with seed 20261127; R uses its own random stream so simulation estimates need not match exactly, but deterministic analytical calculations should agree. Run from the project directory. In RStudio, install `rmarkdown` and `knitr`, install a LaTeX distribution with XeLaTeX, open `report.Rmd`, and Knit to PDF. Verify outputs and update the presentation if R random estimates differ. The current PDF reports executed Python results; the R implementation has not been runtime-tested.
+
+# References
+
+1. Kenneth R. French Data Library. 12 Industry Portfolios [Daily], 202609 CRSP vintage, supplied archive. https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/data_library.html
+2. Basel Committee on Banking Supervision (2019). Minimum capital requirements for market risk. https://www.bis.org/bcbs/publ/d457.htm
+3. Rockafellar, R. T. & Uryasev, S. (2000). Optimization of Conditional Value-at-Risk. Journal of Risk, 2(3), 21--41. DOI: 10.21314/JOR.2000.038.
+4. Kupiec, P. H. (1995). Techniques for verifying the accuracy of risk measurement models. Journal of Derivatives, 3(2), 73--84. DOI: 10.3905/jod.1995.407942.
+5. Christoffersen, P. F. (1998). Evaluating interval forecasts. International Economic Review, 39(4), 841--862. DOI: 10.2307/2527341.
+
+
+\newpage
+
+
+# Appendix: Commented R implementation
+
+```{r, code=readLines("R/risk_engine.R"), eval=FALSE, echo=TRUE}
+```
+
+# Session information
+
+```{r, echo=TRUE}
+sessionInfo()
+```

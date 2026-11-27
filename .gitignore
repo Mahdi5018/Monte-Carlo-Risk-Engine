@@ -1,0 +1,11 @@
+__pycache__/
+.venv/
+.Rhistory
+.RData
+.Rproj.user/
+data/*.zip
+results/daily_returns.csv
+results/full_history_returns.csv
+results/backtest_forecasts.csv
+results_r/
+figures_r/
